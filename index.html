@@ -115,6 +115,21 @@ main { max-width: 1440px; margin: 0 auto; padding: 16px 24px 24px; }
 .stack span:last-child { border-radius: 0 4px 4px 0; }
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 1px var(--line); flex: none; }
 
+/* Ledamöter */
+.members { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); }
+.members h3 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+.members .lead { color: var(--muted); font-size: 12px; margin: 0 0 12px; max-width: 72ch; }
+.mctl { display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.mctl input[type=search] { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-width: 200px; }
+.mctl label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2); }
+.mparty { margin-bottom: 16px; }
+.mparty h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.mline { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 8px; padding: 2px 0; font-size: 13px; color: var(--ink2); }
+.mline .lab { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.mline .lab b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.mline.franv { color: var(--muted); }
+.mn.against { color: var(--ink); font-weight: 700; }
+
 /* Filter row */
 .filters { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
 .filters label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2); }
@@ -191,6 +206,7 @@ footer { max-width: 1440px; margin: 0 auto; padding: 0 24px 24px; color: var(--m
   .bars .h { font-size: 10px; }
   .splits .vrow { grid-template-columns: minmax(0, 1fr); }
   .lines { justify-content: flex-start; }
+  .mline { grid-template-columns: 112px minmax(0, 1fr); }
 }
 </style>
 </head>
@@ -271,6 +287,7 @@ const S = {
   index: null, cache: new Map(), tab: "voteringar",
   rm: null, year: null, pinned: null, q: "",
   from: null, to: null, sakOnly: false, coalition: new Set(),
+  mem: new Map(), mq: "", mdev: false,
 };
 
 /* ---------- små hjälpare ---------- */
@@ -307,7 +324,7 @@ const lineName = (l) => (l == null ? "delad" : VOTE[l].n.toLowerCase());
 /* ---------- tooltip ---------- */
 const tip = $("#tip");
 function showTip(evt, strong, ...rest) {
-  tip.replaceChildren(el("strong", {}, strong), ...rest.map((r) => el("div", { class: "ink2" }, r)));
+  tip.replaceChildren(el("strong", {}, strong), ...rest.filter(Boolean).map((r) => el("div", { class: "ink2" }, r)));
   tip.style.display = "block";
   const pad = 14, r = tip.getBoundingClientRect();
   let x = evt.clientX + pad, y = evt.clientY + pad;
@@ -414,6 +431,31 @@ function seats(n) {
   seatCache.set(n, res);
   return res;
 }
+/* Prickarna ritas per parti i ordningen ja, nej, avstår, kvittade, frånvarande. Ledamöterna i
+   ledamotsfilen paras ihop med prickarna i samma ordning. Vilka frånvarande som är kvittade är
+   okänt, så kvittade och frånvarande prickar visar båda bara "Frånvarande". */
+const whoCache = new WeakMap();
+function seatWho(year, v, P, p, vi, m) {
+  const mem = S.mem.get(year.rm);
+  if (!mem) return null;
+  let by = whoCache.get(v);
+  if (!by) {
+    by = {};
+    const row = mem.v[v.i];
+    mem.m.forEach(([, name, pp, valkrets], k) => {
+      const idx = "JNAF".indexOf(row[k]);
+      if (idx < 0) return;
+      (by[pp] ||= [[], [], [], []])[idx].push({ name, valkrets });
+    });
+    whoCache.set(v, by);
+  }
+  const list = by[p];
+  if (!list) return null;
+  const person = list[vi >= 3 ? 3 : vi][vi === 4 ? P.q[p][3] + m : m];
+  if (!person) return null;
+  const line = v.line[p];
+  return { ...person, against: line != null && vi < 3 && vi !== line };
+}
 function hemicycle(year, v, P) {
   const order = year.parties;
   const total = P.tot.reduce((a, b) => a + b, 0);
@@ -428,7 +470,7 @@ function hemicycle(year, v, P) {
         const s = list[k], ring = CAT[vi].ring;
         svg.append(sv("circle", { cx: s.x.toFixed(4), cy: s.y.toFixed(4), r: (ring ? rad * 0.82 : rad).toFixed(4),
           fill: ring ? "transparent" : `var(${CAT[vi].v})`, "stroke-width": ring ? 0.008 : 0.006,
-          style: ring ? "stroke:var(--muted)" : null, "data-p": p, "data-v": vi }));
+          style: ring ? "stroke:var(--muted)" : null, "data-p": p, "data-v": vi, "data-m": m }));
       }
     });
     const n = k - start;
@@ -444,11 +486,70 @@ function hemicycle(year, v, P) {
   svg.addEventListener("pointermove", (e) => {
     const t = e.target;
     if (t.tagName !== "circle") return hideTip();
-    const p = t.dataset.p;
-    showTip(e, party(p).n, CAT[+t.dataset.v].n);
+    const p = t.dataset.p, vi = +t.dataset.v;
+    const who = seatWho(year, v, P, p, vi, +t.dataset.m);
+    if (!who) return showTip(e, party(p).n, CAT[vi].n);
+    showTip(e, who.name, party(p).n + (who.valkrets ? ", " + who.valkrets : ""), vi >= 3 ? "Frånvarande" : CAT[vi].n,
+      who.against ? "Röstade mot partiets linje" : null);
   });
   svg.addEventListener("pointerleave", hideTip);
   return svg;
+}
+
+/* ---------- ledamöter ---------- */
+function loadMembers(rm) {
+  const key = "m:" + rm;
+  if (!S.cache.has(key)) {
+    const y = S.index.years.find((x) => x.rm === rm);
+    S.cache.set(key, fetch("data/ledamoter/" + y.file).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).then((d) => { S.mem.set(rm, d); return d; })
+      .catch((e) => { S.cache.delete(key); throw e; }));
+  }
+  return S.cache.get(key);
+}
+function membersBox(year, v) {
+  const groups = el("div", { class: "mgroups" }, el("div", { class: "hint" }, "Laddar ledamöter…"));
+  let mem = S.mem.get(year.rm) || null;
+  function draw() {
+    if (!mem) return;
+    const needle = S.mq.trim().toLowerCase(), s = mem.v[v.i];
+    const byParty = new Map();
+    mem.m.forEach(([, name, p], k) => {
+      const idx = "JNAF".indexOf(s[k]);
+      if (idx < 0) return;
+      if (needle && !name.toLowerCase().includes(needle)) return;
+      const line = v.line[p], against = line != null && idx < 3 && idx !== line;
+      if (S.mdev && !against) return;
+      if (!byParty.has(p)) byParty.set(p, [[], [], [], []]);
+      byParty.get(p)[idx].push({ name, against });
+    });
+    const out = [];
+    for (const p of year.parties) {
+      const rows = byParty.get(p);
+      if (!rows) continue;
+      const n = rows.reduce((a, r) => a + r.length, 0);
+      out.push(el("div", { class: "mparty" },
+        el("h4", {}, dot(p), party(p).n, el("span", { class: "muted num" }, nf.format(n))),
+        rows.map((people, i) => (people.length ? el("div", { class: "mline" + (i === 3 ? " franv" : "") },
+          el("span", { class: "lab" }, el("i", { class: "sw", style: `background:var(${VOTE[i].v})` }), VOTE[i].n, el("b", {}, nf.format(people.length))),
+          el("div", {}, people.flatMap((m, k) => [k ? ", " : "", el("span", { class: "mn" + (m.against ? " against" : "") }, m.name)]))) : null))));
+    }
+    groups.replaceChildren(...(out.length ? out : [el("div", { class: "hint" }, "Inga träffar.")]));
+  }
+  if (mem) draw();
+  else loadMembers(year.rm).then((d) => { mem = d; if (groups.isConnected) draw(); })
+    .catch(() => groups.replaceChildren(el("div", { class: "hint" }, "Kunde inte läsa ledamotsdata.")));
+  return el("div", { class: "members" },
+    el("h3", {}, "Så röstade ledamöterna"),
+    el("p", { class: "lead" }, "Fetstil är ledamöter som röstade annorlunda än sitt partis linje. Frånvarande är med kvittade. Den som bytt parti under riksmötet visas med sitt senaste parti."),
+    el("div", { class: "mctl" },
+      el("input", { type: "search", placeholder: "Sök ledamot", "aria-label": "Sök ledamot", value: S.mq,
+        oninput: (e) => { S.mq = e.target.value; draw(); } }),
+      el("label", {}, el("input", { type: "checkbox", checked: S.mdev,
+        onchange: (e) => { S.mdev = e.target.checked; draw(); } }), "Bara de som röstade mot partiets linje")),
+    groups);
 }
 
 /* ---------- voteringsvy ---------- */
@@ -481,6 +582,7 @@ async function selectYear(rm, pick) {
   const year = await loadYear(rm);
   if (S.rm !== rm) return;
   S.year = year;
+  loadMembers(rm).catch(() => {});
   S.pinned = pick ?? (year.votes.length ? year.votes[year.votes.length - 1].i : null);
   renderList();
   list.classList.remove("loading");
@@ -532,8 +634,10 @@ function renderDetail(year, v) {
     el("div", { class: "sub" }, `${voteLabel(v)} · ${v.a === "m" ? "motivfrågan" : "sakfrågan"} · ${date(v.d)} · ${year.rm} `, link),
     el("div", { class: "legend" }, CAT.map((x, i) => el("span", {}, el("i", { class: "sw", style: catStyle(i) }), x.n, el("b", { class: "num" }, nf.format(P.tot[i]))))),
     hemicycle(year, v, P),
+    el("p", { class: "note" }, "Hovra över en prick för att se vilken ledamot det är."),
     P.pairs ? el("p", { class: "note" }, `Kvittning redovisas inte i riksdagens data. Här räknas lika många frånvarande på ja- och nejsidan som kvittade, i den här voteringen ${P.pairs} par.`) : null,
     bars,
+    S.rm === year.rm && S.pinned === v.i ? membersBox(year, v) : null,
   ].filter(Boolean));
 }
 
