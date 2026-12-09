@@ -21,11 +21,13 @@ from urllib.request import Request, urlopen
 
 BASE = "https://data.riksdagen.se"
 OUT = Path(__file__).resolve().parent / "data"
+MEMBERS_OUT = OUT / "ledamoter"
 FIRST_YEAR = 2002  # JSON-dataset finns från 2002/03
 
 PARTY_ORDER = ["V", "S", "MP", "C", "L", "KD", "M", "SD"]
 PARTY_ALIAS = {"FP": "L", "KDS": "KD", "": "-"}
 VOTE_INDEX = {"Ja": 0, "Nej": 1, "Avstår": 2, "Frånvarande": 3}
+VOTE_CHAR = "JNAF"  # tecken per röst i ledamotsfilerna, "-" = satt inte i riksdagen då
 
 
 def rm_name(year):
@@ -97,7 +99,7 @@ def to_int(x):
 def load_votes(year):
     url = f"{BASE}/dataset/votering/votering-{year}{(year + 1) % 100:02d}.json.zip"
     raw = get(url)
-    votes, seen = {}, {}
+    votes, members = {}, {}
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         for name in z.namelist():
             if name.endswith("/"):
@@ -120,15 +122,20 @@ def load_votes(year):
                         "a": "m" if avser.startswith("motiv") else "s",
                         "dok": (row.get("dok_id") or "").strip(),
                         "c": {},
+                        "m": {},
                     }
-                    seen[vid] = set()
-                who = row.get("intressent_id") or (row.get("namn"), row.get("banknummer"))
-                if who in seen[vid]:
+                who = str(row.get("intressent_id") or f'{row.get("namn")}|{row.get("banknummer")}')
+                if who in v["m"]:
                     continue
-                seen[vid].add(who)
-                counts = v["c"].setdefault(norm_party(row.get("parti")), [0, 0, 0, 0])
+                v["m"][who] = idx
+                party = norm_party(row.get("parti"))
+                counts = v["c"].setdefault(party, [0, 0, 0, 0])
                 counts[idx] += 1
-    return votes
+                # Senaste uppgiften gäller om en ledamot byter parti eller valkrets under året.
+                if v["d"] >= members.get(who, ("", "", "", ""))[0]:
+                    members[who] = (v["d"], (row.get("namn") or "").strip(), party,
+                                    (row.get("valkrets") or "").strip())
+    return votes, members
 
 
 def load_titles(year):
@@ -189,22 +196,32 @@ def fill_missing(votes, titles, doc_fn=load_vote_doc):
 
 
 def build_year(year, titles_fn=load_titles, votes_fn=load_votes, doc_fn=load_vote_doc):
-    votes = votes_fn(year)
+    votes, members = votes_fn(year)
     if not votes:
-        return None
+        return None, None
     titles = titles_fn(year)
     fill_missing(votes, titles, doc_fn)
     parties = party_order({p for v in votes.values() for p in v["c"]})
     bet = {}
     rows = []
-    for v in sorted(votes.values(), key=lambda v: (v["d"], v["b"], v["p"], v["a"])):
+    ordered = sorted(votes.values(), key=lambda v: (v["d"], v["b"], v["p"], v["a"]))
+    for v in ordered:
         if v["b"] not in bet:
             bet[v["b"]] = list(titles.get(v["b"], ("", v["dok"])))
         flat = []
         for p in parties:
             flat.extend(v["c"].get(p, [0, 0, 0, 0]))
         rows.append([v["d"], v["b"], v["p"], v["a"], flat])
-    return {"rm": rm_name(year), "parties": parties, "bet": bet, "votes": rows}
+    # Ledamöter sorterade efter parti och namn, och en sträng per votering med ett tecken per
+    # ledamot i samma ordning. Raderna i "v" hör ihop med raderna i "votes" ovan.
+    rank = {p: i for i, p in enumerate(parties)}
+    ids = sorted(members, key=lambda w: (rank[members[w][2]], members[w][1]))
+    mem = {
+        "rm": rm_name(year),
+        "m": [[w, members[w][1], members[w][2], members[w][3]] for w in ids],
+        "v": ["".join(VOTE_CHAR[v["m"][w]] if w in v["m"] else "-" for w in ids) for v in ordered],
+    }
+    return {"rm": rm_name(year), "parties": parties, "bet": bet, "votes": rows}, mem
 
 
 def write_index():
@@ -235,11 +252,12 @@ def main(argv=None):
         years = [now - 1, now]
 
     OUT.mkdir(exist_ok=True)
+    MEMBERS_OUT.mkdir(exist_ok=True)
     failed = 0
     for year in years:
         print(f"{rm_name(year)} ...", end=" ", flush=True)
         try:
-            data = build_year(year)
+            data, mem = build_year(year)
         except HTTPError as e:
             print(f"hoppar över ({e.code})")
             continue
@@ -252,7 +270,10 @@ def main(argv=None):
             continue
         path = OUT / rm_file(year)
         path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        print(f"{len(data['votes'])} voteringar, {path.stat().st_size // 1024} kB")
+        mpath = MEMBERS_OUT / rm_file(year)
+        mpath.write_text(json.dumps(mem, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"{len(data['votes'])} voteringar, {len(mem['m'])} ledamöter, "
+              f"{path.stat().st_size // 1024} + {mpath.stat().st_size // 1024} kB")
     write_index()
     return 1 if failed else 0
 

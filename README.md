@@ -4,7 +4,7 @@ Statisk sida som visar hur riksdagens partier röstar i voteringar och hur ofta 
 
 Tre vyer:
 
-* **Voteringar.** Riksmöten till vänster, voteringar i mitten. Hovra för att se kammaren och mandaten per parti, klicka för att låsa.
+* **Voteringar.** Riksmöten till vänster, voteringar i mitten. Hovra för att se kammaren och mandaten per parti, klicka för att låsa. När en votering är låst visas varje ledamots röst, grupperad per parti, med sökning och ett filter för dem som röstade mot partiets linje.
 * **Samarbete.** Matris med andel lika röster för varje partipar, avgränsad på riksmöten.
 * **Egen majoritet.** Välj partier och se mandat, hur ofta de röstat lika per riksmöte, vilka par som drar isär och var de röstat olika.
 
@@ -30,5 +30,10 @@ Senare körningar uppdaterar bara innevarande och föregående riksmöte. `--all
 Ett partis linje i en votering är det alternativ (ja, nej eller avstår) som flest av partiets närvarande ledamöter valde. Två partier är överens när deras linjer är samma. Frånvarande räknas inte, och oavgjort inom ett parti gör att voteringen inte räknas för det partiet.
 
 Bara huvudvoteringar finns med. Omröstningar som inte hör till ett betänkande, till exempel statsministeromröstningar och misstroendeförklaringar, är med och får titel och datum från voteringens eget dokument. Beslut utan omröstning syns inte, så den verkliga samsynen är större än siffrorna. Folkpartiet räknas som Liberalerna.
+
+## Datafiler
+
+* `data/<riksmöte>.json` har voteringarna med röstsummor per parti. Alla vyer läser dem.
+* `data/ledamoter/<riksmöte>.json` har varje ledamots röst. `m` är ledamöterna (id, namn, parti, valkrets, sorterade efter parti och namn) och `v` har en sträng per votering, i samma ordning som voteringarna i huvudfilen, med ett tecken per ledamot: `J` ja, `N` nej, `A` avstår, `F` frånvarande, `-` satt inte i riksdagen då. Sidan hämtar filen först när en votering låses.
 
 Källa: Sveriges riksdag, [data.riksdagen.se](https://data.riksdagen.se).
