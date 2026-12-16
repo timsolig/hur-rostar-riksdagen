@@ -25,6 +25,8 @@ Senare körningar uppdaterar bara innevarande och föregående riksmöte. `--all
 2. Settings, Pages, Source: **GitHub Actions**.
 3. Workflowen hämtar data varje natt, sparar den i `data/` och publicerar sidan. Den körs också vid push och kan startas för hand under Actions.
 
+Workflowen har två jobb: `build` hämtar och sparar data och laddar upp sidan, `deploy` publicerar den. Om bara `deploy` faller, till exempel av ett tillfälligt fel hos GitHub, väljer du **Re-run failed jobs** på körningen. Då publiceras det redan uppladdade paketet utan att data hämtas igen.
+
 ## Så räknas det
 
 Ett partis linje i en votering är det alternativ (ja, nej eller avstår) som flest av partiets närvarande ledamöter valde. Två partier är överens när deras linjer är samma. Frånvarande räknas inte, och oavgjort inom ett parti gör att voteringen inte räknas för det partiet.
