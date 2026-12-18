@@ -1,11 +1,11 @@
 {
- "updated": "2026-12-17 10:03 UTC",
+ "updated": "2026-12-18 09:50 UTC",
  "source": "Sveriges riksdag, data.riksdagen.se",
  "years": [
   {
    "rm": "2026/27",
    "file": "2026-27.json",
-   "n": 20
+   "n": 26
   },
   {
    "rm": "2025/26",
